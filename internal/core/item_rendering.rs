@@ -259,12 +259,16 @@ impl<T> ItemCache<T> {
 }
 
 /// Renders the children of the item with the specified index into the renderer.
+///
+/// Returns the bounds of everything the children and their descendants can draw,
+/// in the coordinate space of the item, or `None` when these bounds aren't known.
 pub fn render_item_children(
     renderer: &mut dyn ItemRenderer,
     component: &ItemTreeRc,
     index: isize,
     window_adapter: &WindowAdapterRc,
-) {
+) -> Option<LogicalRect> {
+    let mut children_bounds = Some(LogicalRect::default());
     let mut actual_visitor =
         |component: &ItemTreeRc, index: u32, item: Pin<ItemRef>| -> VisitChildrenResult {
             renderer.save_state();
@@ -272,22 +276,28 @@ pub fn render_item_children(
 
             let (do_draw, item_origin, item_size) = renderer.filter_item(&item_rc, window_adapter);
 
+            if let Some(bounds) = renderer.undrawn_subtree_bounds(&item_rc, item_origin) {
+                add_bounds(&mut children_bounds, Some(bounds));
+                renderer.restore_state();
+                return VisitChildrenResult::CONTINUE;
+            }
+
             renderer.translate(item_origin.to_vector());
+
+            let draws_outside_bounds =
+               // HACK, the geometry of the box shadow does not include the shadow, because when the shadow is the root for repeated elements it would translate the children
+               ItemRef::downcast_pin::<BoxShadow>(item).is_some()
+               // Transform and Opacity should also be applied regardless if the item itself is clipped or not
+               || ItemRef::downcast_pin::<Transform>(item).is_some()
+               || ItemRef::downcast_pin::<Opacity>(item).is_some()
+               || ItemRef::downcast_pin::<Layer>(item).is_some();
 
             // Don't render items that are clipped, with the exception of the Clip or Flickable since
             // they themselves clip their content.
             let render_result = if renderer.global_alpha_transparent() {
                 // apply_opacity only multiplies, so the whole subtree stays transparent.
                 RenderingResult::ContinueRenderingWithoutChildren
-            } else if do_draw
-               || item.as_ref().clips_children()
-               // HACK, the geometry of the box shadow does not include the shadow, because when the shadow is the root for repeated elements it would translate the children
-               || ItemRef::downcast_pin::<BoxShadow>(item).is_some()
-               // Transform and Opacity should also be applied regardless if the item itself is clipped or not
-               || ItemRef::downcast_pin::<Transform>(item).is_some()
-               || ItemRef::downcast_pin::<Opacity>(item).is_some()
-               || ItemRef::downcast_pin::<Layer>(item).is_some()
-            {
+            } else if do_draw || item.as_ref().clips_children() || draws_outside_bounds {
                 let size = item_size.unwrap_or_else(|| {
                     crate::properties::evaluate_no_tracking(|| item_rc.geometry()).size
                 });
@@ -296,9 +306,18 @@ pub fn render_item_children(
                 RenderingResult::ContinueRenderingChildren
             };
 
-            if matches!(render_result, RenderingResult::ContinueRenderingChildren) {
-                render_item_children(renderer, component, index as isize, window_adapter);
-            }
+            let descendants = if matches!(render_result, RenderingResult::ContinueRenderingChildren)
+            {
+                render_item_children(renderer, component, index as isize, window_adapter)
+            } else {
+                None
+            };
+            let subtree = renderer.set_subtree_bounds(
+                &item_rc,
+                item_origin,
+                descendants.filter(|_| !draws_outside_bounds),
+            );
+            add_bounds(&mut children_bounds, subtree);
             renderer.restore_state();
             VisitChildrenResult::CONTINUE
         };
@@ -308,6 +327,12 @@ pub fn render_item_children(
         crate::item_tree::TraversalOrder::BackToFront,
         actual_visitor,
     );
+    children_bounds
+}
+
+/// Merge the bounds of one more child, where `None` stands for unknown bounds.
+fn add_bounds(bounds: &mut Option<LogicalRect>, child: Option<LogicalRect>) {
+    *bounds = bounds.zip(child).map(|(bounds, child)| bounds.union(&child));
 }
 
 /// Renders the tree of items that component holds, using the specified renderer. Rendering is done
@@ -858,6 +883,29 @@ pub trait ItemRenderer {
     fn draw_string(&mut self, string: &str, color: crate::Color);
 
     fn draw_image_direct(&mut self, image: crate::graphics::Image);
+
+    /// Returns the bounds of the item and its descendants relative to its parent
+    /// if they are known and nothing within them needs to be drawn.
+    /// The caller then skips the item together with its descendants.
+    fn undrawn_subtree_bounds(
+        &mut self,
+        _item: &ItemRc,
+        _item_origin: LogicalPoint,
+    ) -> Option<LogicalRect> {
+        None
+    }
+
+    /// Record the bounds of an item and its descendants for [`Self::undrawn_subtree_bounds`].
+    /// `descendants` is relative to the item, or `None` when the bounds aren't known.
+    /// Returns the bounds of the item and its descendants relative to its parent.
+    fn set_subtree_bounds(
+        &mut self,
+        _item: &ItemRc,
+        _item_origin: LogicalPoint,
+        _descendants: Option<LogicalRect>,
+    ) -> Option<LogicalRect> {
+        None
+    }
 
     /// This is called before it is being rendered (before the draw_* function).
     /// Returns

@@ -1132,3 +1132,83 @@ fn neighbors_keep_their_edges_at_fractional_positions() {
         }
     }
 }
+
+/// An item that appears, moves, or changes far outside of its parent is drawn,
+/// although the parent itself isn't near the region to repaint.
+#[test]
+fn child_outside_of_parent() {
+    slint::slint! {
+        #[edition = "1.20"]
+        export component Ui inherits Window {
+            in property <[length]> positions;
+            in property <length> other-x: 200phx;
+            in property <color> c: red;
+            background: black;
+            Rectangle {
+                x: 0phx;
+                y: 0phx;
+                width: 20phx;
+                height: 20phx;
+                Rectangle {
+                    x: 0phx;
+                    y: 0phx;
+                    width: 10phx;
+                    height: 10phx;
+                    for position in positions: Rectangle {
+                        x: position;
+                        y: 100phx;
+                        width: 10phx;
+                        height: 10phx;
+                        background: c;
+                    }
+                }
+            }
+            Rectangle {
+                x: other-x;
+                y: 200phx;
+                width: 10phx;
+                height: 10phx;
+                Rectangle {
+                    x: -100phx;
+                    background: c;
+                }
+            }
+        }
+    }
+
+    slint::platform::set_platform(Box::new(TestPlatform)).ok();
+    let ui = Ui::new().unwrap();
+    let window = WINDOW.with(|x| x.clone());
+    window.set_size(slint::PhysicalSize::new(300, 300));
+    ui.show().unwrap();
+
+    let mut buffer = vec![slint::Rgb8Pixel::default(); 300 * 300];
+    let mut check = |expected: &[(usize, usize)], color: (u8, u8, u8)| {
+        assert!(window.draw_if_needed(|renderer| {
+            renderer.render(buffer.as_mut_slice(), 300);
+        }));
+        for (index, pixel) in buffer.iter().enumerate() {
+            let (x, y) = (index % 300, index / 300);
+            let inside = expected.iter().any(|(left, top)| {
+                (*left..left + 10).contains(&x) && (*top..top + 10).contains(&y)
+            });
+            let expected = if inside { color } else { (0, 0, 0) };
+            assert_eq!((pixel.r, pixel.g, pixel.b), expected, "at {x},{y}");
+        }
+    };
+
+    let red = (255, 0, 0);
+    check(&[(100, 200)], red);
+    let positions = Rc::new(slint::VecModel::<f32>::default());
+    ui.set_positions(positions.clone().into());
+    positions.push(40.);
+    check(&[(100, 200), (40, 100)], red);
+    positions.push(240.);
+    check(&[(100, 200), (40, 100), (240, 100)], red);
+    positions.set_row_data(0, 150.);
+    check(&[(100, 200), (150, 100), (240, 100)], red);
+    ui.set_other_x(150.);
+    check(&[(50, 200), (150, 100), (240, 100)], red);
+    ui.set_c(slint::Color::from_rgb_u8(0, 0, 255));
+    check(&[(50, 200), (150, 100), (240, 100)], (0, 0, 255));
+}

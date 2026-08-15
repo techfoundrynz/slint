@@ -20,7 +20,7 @@ use crate::item_rendering::{
     ItemRenderer, ItemRendererFeatures, RenderBorderRectangle, RenderImage, RenderRectangle,
     RenderText,
 };
-use crate::item_tree::{ItemTreeRc, ItemTreeWeak, ItemVisitorResult};
+use crate::item_tree::{ItemTreeRc, ItemTreeWeak, ItemVisitorResult, ParentItemTraversalMode};
 #[cfg(feature = "path")]
 use crate::items::Path;
 use crate::items::{
@@ -134,6 +134,22 @@ impl CachedItemBoundingBoxAndTransform {
         }
     }
 
+    /// Everything the item itself can draw, relative to its own origin.
+    /// `None` when the item applies a clip or a transformation to its children.
+    fn own_bounds(&self) -> Option<LogicalRect> {
+        match self {
+            Self::RegularItem { bounding_rect, offset, .. } => {
+                let bounds = bounding_rect.translate(-*offset).inflate(PAINT_SLACK, PAINT_SLACK);
+                #[cfg(not(slint_int_coord))]
+                if !bounds.is_finite() {
+                    return None;
+                }
+                Some(bounds)
+            }
+            Self::ItemWithTransform { .. } | Self::ClipItem { .. } => None,
+        }
+    }
+
     fn sibling_index(&mut self) -> &mut u16 {
         match self {
             CachedItemBoundingBoxAndTransform::RegularItem { sibling_index, .. }
@@ -194,7 +210,15 @@ impl CachedItemBoundingBoxAndTransform {
     }
 }
 
+/// How far outside of its bounding rect an item may draw, in logical pixels,
+/// for example with anti-aliased edges.
+const PAINT_SLACK: Coord = 8 as Coord;
+
 struct PartialRenderingCachedData {
+    /// The bounds of everything the item and its descendants can draw, relative to the item,
+    /// or `None` when these bounds aren't known.
+    /// An item with known bounds only has descendants with known bounds.
+    pub subtree_bounds: Option<LogicalRect>,
     /// The geometry of the item as it was previously rendered.
     pub data: CachedItemBoundingBoxAndTransform,
     /// The property tracker that should be used to evaluate whether the item needs to be re-rendered
@@ -202,7 +226,7 @@ struct PartialRenderingCachedData {
 }
 impl PartialRenderingCachedData {
     fn new(data: CachedItemBoundingBoxAndTransform) -> Self {
-        Self { data, tracker: None }
+        Self { data, tracker: None, subtree_bounds: None }
     }
 }
 
@@ -463,6 +487,23 @@ fn clipped_item_dirty_region(
     screen_clip.intersection(&clip).unwrap_or_default()
 }
 
+/// Forget the subtree bounds of all ancestors of an item that is new or has moved,
+/// so that the item is reached when it is now outside of these bounds.
+fn forget_ancestor_bounds(cache: &mut PartialRendererCache, item_rc: &ItemRc) {
+    let mut ancestor = item_rc.parent_item(ParentItemTraversalMode::StopAtPopups);
+    while let Some(item_rc) = ancestor {
+        let item = item_rc.borrow();
+        let had_bounds = item
+            .cached_rendering_data_offset()
+            .get_entry(cache)
+            .is_some_and(|entry| entry.subtree_bounds.take().is_some());
+        if !had_bounds {
+            break;
+        }
+        ancestor = item_rc.parent_item(ParentItemTraversalMode::StopAtPopups);
+    }
+}
+
 /// Put this structure in the renderer to help with partial rendering
 ///
 /// This is constructed from a [`PartialRenderingState`]
@@ -600,7 +641,11 @@ impl<'a, T: ItemRenderer + ItemRendererFeatures> PartialRenderer<'a, T> {
                 }
 
                 match rendering_data.get_entry(&mut cache) {
-                    Some(PartialRenderingCachedData { data: cached_geom, tracker }) => {
+                    Some(PartialRenderingCachedData {
+                        data: cached_geom,
+                        tracker,
+                        subtree_bounds,
+                    }) => {
                         let rendering_dirty = tracker.as_ref().is_some_and(|tr| tr.is_dirty());
 
                         // Repaint when the rank among the previously known siblings changed,
@@ -648,7 +693,11 @@ impl<'a, T: ItemRenderer + ItemRendererFeatures> PartialRenderer<'a, T> {
                             new_state
                                 .adjust_transforms_for_child(&new_geom.transform(), &old_transform);
 
+                            if cached_geom.own_bounds() != new_geom.own_bounds() {
+                                *subtree_bounds = None;
+                            }
                             *cached_geom = new_geom;
+                            forget_ancestor_bounds(&mut cache, &item_rc);
 
                             return ItemVisitorResult::Continue(new_state);
                         }
@@ -700,6 +749,7 @@ impl<'a, T: ItemRenderer + ItemRendererFeatures> PartialRenderer<'a, T> {
                         let cache_entry = PartialRenderingCachedData::new(new_geom.clone());
                         rendering_data.cache_index.set(cache.insert(cache_entry));
                         rendering_data.cache_generation.set(cache.generation());
+                        forget_ancestor_bounds(&mut cache, &item_rc);
 
                         new_state.adjust_transforms_for_child(
                             &new_geom.transform(),
@@ -853,6 +903,34 @@ impl<T: ItemRenderer + ItemRendererFeatures> ItemRenderer for PartialRenderer<'_
         });
 
         (draw, item_geometry.origin, Some(item_geometry.size))
+    }
+
+    fn undrawn_subtree_bounds(
+        &mut self,
+        item_rc: &ItemRc,
+        item_origin: LogicalPoint,
+    ) -> Option<LogicalRect> {
+        let bounds = {
+            let mut cache = self.cache.borrow_mut();
+            let item = item_rc.borrow();
+            item.cached_rendering_data_offset().get_entry(&mut cache)?.subtree_bounds?
+        };
+        let bounds = bounds.translate(item_origin.to_vector());
+        (!self.item_is_drawn(&bounds)).then_some(bounds)
+    }
+
+    fn set_subtree_bounds(
+        &mut self,
+        item_rc: &ItemRc,
+        item_origin: LogicalPoint,
+        descendants: Option<LogicalRect>,
+    ) -> Option<LogicalRect> {
+        let mut cache = self.cache.borrow_mut();
+        let item = item_rc.borrow();
+        let entry = item.cached_rendering_data_offset().get_entry(&mut cache)?;
+        entry.subtree_bounds =
+            entry.data.own_bounds().zip(descendants).map(|(own, below)| own.union(&below));
+        entry.subtree_bounds.map(|bounds| bounds.translate(item_origin.to_vector()))
     }
 
     forward_rendering_call2!(fn draw_rectangle(dyn RenderRectangle));
