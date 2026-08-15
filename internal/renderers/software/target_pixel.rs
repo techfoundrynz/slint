@@ -280,6 +280,16 @@ impl TargetPixel for PremultipliedRgbaColor {
 
 pub use i_slint_core::graphics::Rgb565Pixel;
 
+/// Like `slice.fill(pixel)`, for 16-bit pixels.
+/// The compiler fills 16 bits at a time on some targets, such as Xtensa.
+pub(crate) fn fill_in_pairs<P: bytemuck::Pod>(slice: &mut [P], pixel: P) {
+    const { assert!(size_of::<P>() == 2) }
+    let (head, pairs, tail) = bytemuck::pod_align_to_mut::<P, u32>(slice);
+    head.fill(pixel);
+    pairs.fill(bytemuck::cast([pixel; 2]));
+    tail.fill(pixel);
+}
+
 const R_MASK: u16 = 0b1111_1000_0000_0000;
 const G_MASK: u16 = 0b0000_0111_1110_0000;
 const B_MASK: u16 = 0b0000_0000_0001_1111;
@@ -399,6 +409,17 @@ impl TargetPixel for Rgb565BigEndianPixel {
         let mut native = Rgb565Pixel(u16::from_be(self.0));
         native.blend(color);
         self.0 = native.0.to_be();
+    }
+
+    #[inline]
+    fn blend_slice(slice: &mut [Self], color: PremultipliedRgbaColor) {
+        if color.alpha == u8::MAX {
+            fill_in_pairs(slice, Self::from_rgb(color.red, color.green, color.blue));
+        } else {
+            for x in slice {
+                Self::blend(x, color);
+            }
+        }
     }
 
     #[inline]
@@ -611,6 +632,29 @@ fn rgb565_round_trips_through_from_rgb() {
         let be = Rgb565BigEndianPixel::from_rgb(p.red(), p.green(), p.blue());
         assert_eq!(be.0, value.to_be());
     }
+}
+
+/// Filling a slice matches filling each pixel at every offset and length,
+/// as the pixels at the ends aren't part of a pair.
+#[test]
+fn rgb565_opaque_fill() {
+    fn check<P: TargetPixel + PartialEq + core::fmt::Debug>() {
+        let color = PremultipliedRgbaColor { red: 31, green: 200, blue: 97, alpha: 255 };
+        let old = P::from_rgb(1, 2, 3);
+        let new = P::from_rgb(color.red, color.green, color.blue);
+        for begin in 0..4 {
+            for end in begin..24 {
+                let mut buffer = [old; 24];
+                P::blend_slice(&mut buffer[begin..end], color);
+                for (i, pixel) in buffer.iter().enumerate() {
+                    let expected = if (begin..end).contains(&i) { new } else { old };
+                    assert_eq!(*pixel, expected, "{begin}..{end} at {i}");
+                }
+            }
+        }
+    }
+    check::<Rgb565Pixel>();
+    check::<Rgb565BigEndianPixel>();
 }
 
 #[test]

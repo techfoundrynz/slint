@@ -1811,6 +1811,9 @@ fn process_rectangle_impl(
         );
         return;
     }
+    if color.alpha == 0 && border.get() == 0 {
+        return;
+    }
     if border_color.alpha > 0 && border_color.alpha < 255 {
         // The background isn't drawn under the border, so the border is blended over it here.
         let mut premixed = color;

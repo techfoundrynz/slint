@@ -11,7 +11,9 @@
 //! into `Rgb565Pixel` 16 and into `Rgb8Pixel` 32 at a time, only where the CPU has SIMD
 //! instructions.
 
-use crate::target_pixel::{PremultipliedRgbaColor, RgbaTexel, TargetPixel, blend_opaque_per_pixel};
+use crate::target_pixel::{
+    PremultipliedRgbaColor, RgbaTexel, TargetPixel, blend_opaque_per_pixel, fill_in_pairs,
+};
 use fearless_simd::{Level, Simd, SimdBase, u8x16, u8x32, u16x16};
 use i_slint_core::graphics::{Rgb8Pixel, Rgb565Pixel, Rgba8Pixel};
 
@@ -339,7 +341,7 @@ fn blend_lanes<S: Simd, T: RgbaTexel>(
 #[inline]
 pub(crate) fn rgb565_blend_slice(slice: &mut [Rgb565Pixel], color: PremultipliedRgbaColor) {
     if color.alpha == u8::MAX {
-        return slice.fill(Rgb565Pixel::from_rgb(color.red, color.green, color.blue));
+        return fill_in_pairs(slice, Rgb565Pixel::from_rgb(color.red, color.green, color.blue));
     }
     let level = level();
     let (groups, rest) = rgb565_groups(level, slice);
