@@ -6,6 +6,7 @@
 
 #include "slint.h"
 
+#include <bit>
 #include <cassert>
 #include <cstdint>
 #include <utility>
@@ -498,6 +499,41 @@ inline void set_platform(std::unique_ptr<Platform> platform)
 /// Backwards-compatibility alias: Rgb565Pixel lives in the slint namespace.
 using slint::Rgb565Pixel;
 
+/// A 16bit RGB565 pixel in big-endian byte order,
+/// which is the order that most SPI and QSPI display controllers expect.
+///
+/// Use it with SoftwareRenderer::render_by_line() to render without swapping bytes afterwards.
+struct Rgb565BigEndianPixel
+{
+    /// The pixel as stored in memory: the first byte holds the red component
+    /// and the upper bits of the green one.
+    uint16_t v = 0;
+
+    /// Default constructor.
+    constexpr Rgb565BigEndianPixel() = default;
+
+    /// \brief Constructor that constructs from an Rgb8Pixel.
+    explicit constexpr Rgb565BigEndianPixel(const Rgb8Pixel &pixel)
+        : v(to_big_endian(uint16_t(((pixel.r & 0b11111000) << 8) | ((pixel.g & 0b11111100) << 3)
+                                   | (pixel.b >> 3))))
+    {
+    }
+
+    /// \brief Returns true if \a lhs and \a rhs are pixels with identical colors.
+    friend bool operator==(const Rgb565BigEndianPixel &lhs,
+                           const Rgb565BigEndianPixel &rhs) = default;
+
+private:
+    static constexpr uint16_t to_big_endian(uint16_t x)
+    {
+        if constexpr (std::endian::native == std::endian::big) {
+            return x;
+        } else {
+            return uint16_t((x << 8) | (x >> 8));
+        }
+    }
+};
+
 /// Slint's software renderer.
 ///
 /// To be used as a template parameter of the WindowAdapter.
@@ -750,8 +786,8 @@ public:
     /// to fill it with pixels. After the line buffer is filled with pixels, your implementation is
     /// free to flush that line to the screen for display.
     ///
-    /// The first template parameter (PixelType) must be specified and can be either Rgb565Pixel or
-    /// Rgb8Pixel.
+    /// The first template parameter (PixelType) must be specified and can be Rgb565Pixel,
+    /// Rgb565BigEndianPixel, or Rgb8Pixel.
     template<typename PixelType, typename Callback>
 #    if !defined(__clang__) || __clang_major__ >= 17
         requires requires(Callback callback) {
@@ -775,13 +811,20 @@ public:
         if constexpr (std::is_same_v<PixelType, Rgb565Pixel>) {
             return PhysicalRegion { cbindgen_private::slint_software_renderer_render_by_line_rgb565(
                     inner, process_line_fn, &process_line_callback) };
+        } else if constexpr (std::is_same_v<PixelType, Rgb565BigEndianPixel>) {
+            return PhysicalRegion {
+                cbindgen_private::slint_software_renderer_render_by_line_rgb565be(
+                        inner, process_line_fn, &process_line_callback)
+            };
         } else if constexpr (std::is_same_v<PixelType, Rgb8Pixel>) {
             return PhysicalRegion { cbindgen_private::slint_software_renderer_render_by_line_rgb8(
                     inner, process_line_fn, &process_line_callback) };
         } else {
             static_assert(std::is_same_v<PixelType, Rgb8Pixel>
-                                  || std::is_same_v<PixelType, Rgb565Pixel>,
-                          "Unsupported PixelType. It must be either Rgb8Pixel or Rgb565Pixel");
+                                  || std::is_same_v<PixelType, Rgb565Pixel>
+                                  || std::is_same_v<PixelType, Rgb565BigEndianPixel>,
+                          "Unsupported PixelType. It must be Rgb8Pixel, Rgb565Pixel, or "
+                          "Rgb565BigEndianPixel");
         }
     }
 

@@ -362,7 +362,7 @@ mod software_renderer {
     use i_slint_core::SharedVector;
     use i_slint_core::graphics::{IntRect, Rgb8Pixel};
     use i_slint_renderer_software::{
-        PhysicalRegion, RepaintBufferType, Rgb565Pixel, SoftwareRenderer,
+        PhysicalRegion, RepaintBufferType, Rgb565BigEndianPixel, Rgb565Pixel, SoftwareRenderer,
     };
 
     #[cfg(all(feature = "experimental", target_has_atomic = "ptr"))]
@@ -743,6 +743,24 @@ mod software_renderer {
             usize,
             usize,
             extern "C" fn(*const core::ffi::c_void, *mut Rgb565Pixel, usize),
+            *const core::ffi::c_void,
+        ),
+        user_data: *mut core::ffi::c_void,
+    ) -> PhysicalRegion {
+        let renderer = unsafe { &*(r as *const SoftwareRenderer) };
+        let processor = LineByLineProcessor { process_line_fn, user_data };
+        renderer.render_by_line(processor)
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn slint_software_renderer_render_by_line_rgb565be(
+        r: SoftwareRendererOpaque,
+        process_line_fn: extern "C" fn(
+            *mut core::ffi::c_void,
+            usize,
+            usize,
+            usize,
+            extern "C" fn(*const core::ffi::c_void, *mut Rgb565BigEndianPixel, usize),
             *const core::ffi::c_void,
         ),
         user_data: *mut core::ffi::c_void,

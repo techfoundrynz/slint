@@ -1263,8 +1263,10 @@ fn gen_platform(
         .with_after_include(
             r"
 namespace slint { struct Rgb565Pixel; }
+namespace slint::platform { struct Rgb565BigEndianPixel; }
 namespace slint::cbindgen_private {
     struct WindowProperties; using slint::Rgb565Pixel;
+    using slint::platform::Rgb565BigEndianPixel;
     using slint::cbindgen_private::types::TexturePixelFormat;
     struct DrawTextureArgs;
     struct DrawRectangleArgs;
