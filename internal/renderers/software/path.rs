@@ -12,7 +12,7 @@ use super::{Paint, PhysicalLength, PhysicalRegion, RoundedClip, ShapeClip, shape
 use alloc::vec;
 use alloc::vec::Vec;
 use i_slint_core::shared_pointer::SharedPtr;
-use zeno::{Cap, Fill, Join, Mask, Stroke, Style};
+use zeno::{Cap, Fill, Join, Mask, Scratch, Stroke, Style};
 
 pub use zeno::Command;
 
@@ -105,7 +105,9 @@ fn render_path_with_style<T: TargetPixel>(
 /// path rounds differently, so a partial repaint would differ from a full one.
 pub fn mask(commands: &[Command], width: usize, height: usize, style: Style) -> SharedPtr<[u8]> {
     let mut mask_buffer: SharedPtr<[u8]> = core::iter::repeat_n(0, width * height).collect();
-    Mask::new(commands)
+    // Without a `Scratch`, zeno keeps about 18 KB of working buffers on the stack.
+    let mut scratch = Scratch::new();
+    Mask::with_scratch(commands, &mut scratch)
         .size(width as u32, height as u32)
         .style(style)
         .render_into(SharedPtr::get_mut(&mut mask_buffer).unwrap(), None);
