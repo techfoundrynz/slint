@@ -31,11 +31,13 @@ use crate::window::WindowAdapter;
 use crate::{Coord, Property};
 use alloc::rc::Rc;
 use const_field_offset::FieldOffsets;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use core::pin::Pin;
 use euclid::Point2D;
 use euclid::num::Zero;
 use i_slint_core_macros::*;
+
+mod arc_region;
 
 /// The implementation of the `Path` element
 #[repr(C)]
@@ -69,6 +71,7 @@ pub struct Path {
     pub cached_rendering_data: CachedRenderingData,
     fitted_path: OnceBox<FittedPathInner>,
     tracker: crate::properties::PropertyTracker,
+    arc_snapshot: OnceBox<Cell<Option<arc_region::ArcSnapshot>>>,
 }
 
 impl Item for Path {

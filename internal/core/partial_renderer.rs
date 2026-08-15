@@ -640,6 +640,17 @@ impl<'a, T: ItemRenderer + ItemRendererFeatures> PartialRenderer<'a, T> {
                     self.backdrop_blurs.push(sampled);
                 }
 
+                // Untracked, as the rendering tracker already covers these properties.
+                #[cfg(feature = "path")]
+                let changed_arc_region = crate::properties::evaluate_no_tracking(|| {
+                    let geometry = new_geom.bounding_rect();
+                    ItemRef::downcast_pin::<Path>(item)?
+                        .changed_arc_region(geometry.size)
+                        .map(|region| region.translate(geometry.origin.to_vector()))
+                });
+                #[cfg(not(feature = "path"))]
+                let changed_arc_region: Option<LogicalRect> = None;
+
                 match rendering_data.get_entry(&mut cache) {
                     Some(PartialRenderingCachedData {
                         data: cached_geom,
@@ -712,7 +723,14 @@ impl<'a, T: ItemRenderer + ItemRendererFeatures> PartialRenderer<'a, T> {
                             || new_state.transform_to_screen != new_state.old_transform_to_screen;
 
                         if rendering_dirty {
-                            self.dirty_region.add_rect(new_screen_rect);
+                            match changed_arc_region.filter(|_| !moved) {
+                                Some(region) => self.mark_dirty_rect(
+                                    &region,
+                                    state.transform_to_screen,
+                                    &state.clipped,
+                                ),
+                                None => self.dirty_region.add_rect(new_screen_rect),
+                            }
                             if moved {
                                 self.mark_dirty_rect(
                                     cached_geom.bounding_rect(),
