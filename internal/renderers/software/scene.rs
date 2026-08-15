@@ -3,6 +3,7 @@
 
 //! This is the module contain data structures for a scene of items that can be rendered
 
+use super::arc::ArcCommand;
 use super::box_shadow::BoxShadowCommand;
 use super::{
     Fixed, PhysicalBorderRadius, PhysicalLength, PhysicalPoint, PhysicalRect, PhysicalRegion,
@@ -26,6 +27,7 @@ pub struct ScanlineVectors {
     pub radial_gradients: Vec<RadialGradientCommand>,
     pub conic_gradients: Vec<ConicGradientCommand>,
     pub box_shadows: Vec<BoxShadowCommand>,
+    pub arcs: Vec<ArcCommand>,
     pub clips: Vec<ShapeClip>,
 }
 
@@ -403,6 +405,10 @@ pub enum ScanlineCommand {
     /// box_shadow_index is an index in the [`ScanlineVectors::box_shadows`] array
     BoxShadow {
         box_shadow_index: u16,
+    },
+    /// arc_index is an index in the [`ScanlineVectors::arcs`] array
+    Arc {
+        arc_index: u16,
     },
 }
 

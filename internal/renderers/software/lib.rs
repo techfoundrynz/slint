@@ -16,6 +16,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod api;
+mod arc;
 mod box_shadow;
 mod draw_functions;
 mod fixed;
@@ -28,6 +29,7 @@ mod simd;
 mod target_pixel;
 
 pub use self::api::*;
+use self::arc::ArcCommand;
 use self::box_shadow::{BoxShadowCommand, process_drop_shadow, process_inner_shadow};
 use self::fonts::GlyphRenderer;
 use self::scene::*;
@@ -1485,6 +1487,9 @@ fn render_window_frame_by_line(
                             ScanlineCommand::BoxShadow { box_shadow_index } => {
                                 draw!(&scene.vectors.box_shadows[box_shadow_index as usize])
                             }
+                            ScanlineCommand::Arc { arc_index } => {
+                                draw!(&scene.vectors.arcs[arc_index as usize])
+                            }
                         }
                     }
                 },
@@ -1638,6 +1643,11 @@ enum RasterCommand {
         geometry: PhysicalRect,
         shadow: BoxShadowCommand,
         clip: Option<ShapeClip>,
+    },
+    #[cfg(feature = "path")]
+    Arc {
+        geometry: PhysicalRect,
+        arc: ArcCommand,
     },
     #[cfg(feature = "path")]
     FilledPath {
@@ -2136,6 +2146,8 @@ impl<B: target_pixel_buffer::TargetPixelBuffer> BufferRasterizer<'_, B> {
                 self.draw_clipped(*geometry, rounded_clips, *clip, shadow)
             }
             #[cfg(feature = "path")]
+            Arc { geometry, arc } => self.draw_clipped(*geometry, rounded_clips, None, arc),
+            #[cfg(feature = "path")]
             FilledPath { path_geometry, clip_geometry, commands, paint, fill_rule } => {
                 path::render_filled_path(
                     commands,
@@ -2514,6 +2526,15 @@ impl RasterCommandSink for ScanlineRasterCommands {
                 (geometry, ScanlineCommand::BoxShadow { box_shadow_index }, clip)
             }
             #[cfg(feature = "path")]
+            Arc { geometry, arc } => {
+                if geometry.is_empty() {
+                    return;
+                }
+                let arc_index = self.vectors.arcs.len() as u16;
+                self.vectors.arcs.push(arc);
+                (geometry, ScanlineCommand::Arc { arc_index }, None)
+            }
+            #[cfg(feature = "path")]
             FilledPath { path_geometry, clip_geometry, commands, paint, fill_rule } => {
                 self.push_path_mask(
                     path_geometry,
@@ -2595,6 +2616,104 @@ impl<'a, T: RasterCommandSink> SoftwareItemRenderer<'a, T> {
                 window,
             )),
         }
+    }
+
+    /// Draw a Path that carries an arc hint as a real arc. Returns false if it cannot be
+    /// handled here, in which case the caller falls back to stroking the path elements.
+    #[cfg(feature = "path")]
+    fn draw_path_as_arc(
+        &mut self,
+        path: Pin<&i_slint_core::items::Path>,
+        geom: &LogicalRect,
+    ) -> bool {
+        // Only a plain stroke is expressible as a ring; a fill or a dashed stroke goes through
+        // the general path.
+        // Rotation is fine: a circle is rotation-invariant, so a rotated arc is still an arc
+        // about a transformed centre with its start angle shifted.
+        if !path.fill().is_transparent() || !path.stroke_dash_array().is_empty() {
+            return false;
+        }
+        let stroke_brush = path.stroke();
+        let stroke_width = path.stroke_width().get();
+        if stroke_brush.is_transparent() || stroke_width <= 0. {
+            // Nothing to draw, but the arc hint was honoured.
+            return true;
+        }
+        let color = self.alpha_color(stroke_brush.color());
+        if color.alpha() == 0 {
+            return true;
+        }
+
+        let scale = self.scale_factor.get();
+        let radius = path.arc_radius().get() * scale;
+        let half_stroke = stroke_width * scale / 2.;
+        let outer = radius + half_stroke;
+        if outer <= 0. {
+            return true;
+        }
+
+        // The ring's bounding box, clipped, becomes the scene item's geometry - the rows
+        // outside it are never visited.
+        let physical_geom_f32 =
+            geom.translate(self.current_state.offset.to_vector()).cast() * self.scale_factor;
+        // Not rounded: draw_border_rectangle keeps its geometry in f32, so snapping the arc
+        // origin here offsets an arc from a rectangle drawn at the same place by up to a
+        // pixel. Only the centre is derived from this; `bounds` below still rounds outward.
+        let origin = physical_geom_f32.origin;
+        // A rotation maps the ring to another ring: transform the centre and shift the start
+        // angle by the rotation, leaving radius, stroke and sweep untouched. The point
+        // transform is the renderer's own, so the convention matches every other primitive -
+        // Rotate90 sends (dx,dy) to (-dy,dx), which is +90 degrees clockwise in screen
+        // coordinates, exactly what `angle()` reports.
+        let center_unrotated = euclid::Point2D::<f32, PhysicalPx>::new(
+            origin.x + path.arc_center_x().get() * scale,
+            origin.y + path.arc_center_y().get() * scale,
+        );
+        let center = center_unrotated.transformed(self.rotation);
+        let center_x = center.x;
+        let center_y = center.y;
+        let bounds = PhysicalRect::new(
+            euclid::point2((center_x - outer).floor() as i16, (center_y - outer).floor() as i16),
+            euclid::size2((outer * 2.).ceil() as i16 + 2, (outer * 2.).ceil() as i16 + 2),
+        );
+        let Some(clipped) = self.physical_clip().and_then(|clip| bounds.intersection(&clip)) else {
+            return true;
+        };
+
+        // Slint angles run clockwise from 3 o'clock, which is also the screen's sense
+        // because y grows downward, so the direction vectors need no flip.
+        let start = (path.arc_start_angle() + self.rotation.orientation.angle()).to_radians();
+        let sweep = path.arc_sweep_angle();
+        let end = start + sweep.to_radians();
+        let unit =
+            |a: f32| -> (f32, f32) { (num_traits::Float::cos(a), num_traits::Float::sin(a)) };
+
+        // Cap centres sit on the stroke's centre line, at each end of the sweep.
+        let cap_at = |a: f32| {
+            (
+                center_x + radius * num_traits::Float::cos(a) - clipped.origin.x as f32,
+                center_y + radius * num_traits::Float::sin(a) - clipped.origin.y as f32,
+            )
+        };
+
+        let arc = ArcCommand {
+            center_x: center_x - clipped.origin.x as f32,
+            center_y: center_y - clipped.origin.y as f32,
+            outer_radius: outer,
+            inner_radius: (radius - half_stroke).max(0.),
+            color: color.into(),
+            start_dir: unit(start),
+            end_dir: unit(end),
+            reflex: sweep.abs() > 180.,
+            full_circle: sweep.abs() >= 360.,
+            round_caps: path.stroke_line_cap() == i_slint_core::items::LineCap::Round,
+            cap_radius: half_stroke,
+            start_cap: cap_at(start),
+            end_cap: cap_at(end),
+        };
+        self.raster_commands
+            .push(RasterCommand::Arc { geometry: clipped, arc }, &self.rounded_clips);
+        true
     }
 
     /// Renders `image` into a buffer, an SVG at `target_size`.
@@ -3589,6 +3708,10 @@ impl<T: RasterCommandSink> i_slint_core::item_rendering::ItemRenderer
         }
         let alpha = (self.current_state.alpha * 255.) as u8;
         if alpha == 0 {
+            return;
+        }
+
+        if path.arc_radius().get() > 0 as Coord && self.draw_path_as_arc(path, &geom) {
             return;
         }
 

@@ -52,6 +52,13 @@ pub struct Path {
     pub stroke_miter_limit: Property<f32>,
     pub stroke_dash_array: Property<crate::SharedVector<crate::Coord>>,
     pub stroke_dash_offset: Property<LogicalLength>,
+    /// When `arc_radius` is greater than zero this path is a stroked circular arc, and a
+    /// renderer that can draw one directly may use these instead of stroking `elements`.
+    pub arc_center_x: Property<LogicalLength>,
+    pub arc_center_y: Property<LogicalLength>,
+    pub arc_radius: Property<LogicalLength>,
+    pub arc_start_angle: Property<f32>,
+    pub arc_sweep_angle: Property<f32>,
     pub viewbox_x: Property<f32>,
     pub viewbox_y: Property<f32>,
     pub viewbox_width: Property<f32>,

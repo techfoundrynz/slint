@@ -1098,6 +1098,9 @@ impl_line_command!(super::ConicGradientCommand, |g, rect, line, buffer, left, ri
 impl_line_command!(super::BoxShadowCommand, |shadow, rect, line, buffer, left, _right| {
     super::box_shadow::draw_box_shadow_line(rect, line, shadow, buffer, left)
 });
+impl_line_command!(super::ArcCommand, |arc, rect, line, buffer, left, _right| {
+    super::arc::draw_arc_line(rect, line, arc, buffer, left)
+});
 
 /// Where the arcs of one [`super::ShapeClip`] cross a line.
 /// The arcs are relative to the shape's left edge rather than the buffer,
