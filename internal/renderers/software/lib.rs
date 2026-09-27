@@ -1392,8 +1392,24 @@ fn render_window_frame_by_line(
         TargetPixel::blend(&mut background_color, background.color().into());
     }
 
+    // For each range, the frontmost item that covers all of it with opaque pixels.
+    // It hides everything behind it, background included.
+    let mut first_covers = [None; PHYSICAL_REGION_MAX_SIZE];
+    let mut covers_valid_until_line = scene.current_line;
+
     while scene.current_line < to_draw_tr.origin.y_length() + to_draw_tr.size.height_length() {
-        for r in &scene.current_line_ranges {
+        if scene.current_line >= covers_valid_until_line {
+            let items = &scene.items[0..scene.current_items_index];
+            for (first_cover, r) in first_covers.iter_mut().zip(&scene.current_line_ranges) {
+                *first_cover = items.iter().position(|span| {
+                    span.pos.x <= r.start
+                        && span.pos.x + span.size.width >= r.end
+                        && scene.covers_line(span)
+                });
+            }
+            covers_valid_until_line = scene.covers_valid_until_line();
+        }
+        for (r, first_cover) in scene.current_line_ranges.iter().zip(first_covers) {
             line_buffer.process_line(
                 scene.current_line.get() as usize,
                 r.start as usize..r.end as usize,
@@ -1401,14 +1417,6 @@ fn render_window_frame_by_line(
                     let offset = r.start;
 
                     let items = &scene.items[0..scene.current_items_index];
-                    // A span that opaquely covers the whole range hides
-                    // everything behind it, background included. Draw from the
-                    // frontmost such span and drop the rest.
-                    let first_cover = items.iter().position(|span| {
-                        span.pos.x <= r.start
-                            && span.pos.x + span.size.width >= r.end
-                            && scene.covers_line(span)
-                    });
                     let items = match first_cover {
                         Some(i) => &items[..=i],
                         None => {

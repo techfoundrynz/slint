@@ -270,6 +270,31 @@ impl ScanlineScene {
         false
     }
 
+    /// The line until which [`Self::covers_line`] and the items of the line stay the same.
+    pub fn covers_valid_until_line(&self) -> PhysicalLength {
+        self.items[..self.current_items_index]
+            .iter()
+            .filter_map(|item| match item.command {
+                ScanlineCommand::RoundedRectangle { rectangle_index } => {
+                    let shape = &self.vectors.rounded_rectangles[rectangle_index as usize].shape;
+                    let top = item.pos.y.saturating_sub(shape.top_clip.get());
+                    let bottom =
+                        (item.pos.y + item.size.height).saturating_add(shape.bottom_clip.get());
+                    Some([
+                        top.saturating_add(shape.radius.top_left),
+                        top.saturating_add(shape.radius.top_right),
+                        bottom.saturating_sub(shape.radius.bottom_left),
+                        bottom.saturating_sub(shape.radius.bottom_right),
+                    ])
+                }
+                _ => None,
+            })
+            .flatten()
+            .map(PhysicalLength::new)
+            .filter(|corner_boundary| *corner_boundary > self.current_line)
+            .fold(self.range_valid_until_line.min(self.items_valid_until_line), |a, b| a.min(b))
+    }
+
     /// Whether drawing `item` overwrites every pixel it spans on the current line.
     pub fn covers_line(&self, item: &ScanlineItem) -> bool {
         if item.clip_len != 0 {
