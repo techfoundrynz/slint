@@ -71,6 +71,17 @@ sizes your `.slint` files use. If some font sizes are only known at run time, se
 sizes (for example `SLINT_FONT_SIZES=12,16,24`) so glyphs are pre-rendered at those sizes as
 well.
 
+To limit which glyphs are pre-rendered for a font family, set the `SLINT_FONT_PLAN` environment
+variable at compile time. It lists the pixel sizes of each family, optionally with the only
+characters to embed at that size. Other characters take up space, but aren't drawn.
+With `@own`, no glyphs from fallback fonts are embedded, which suits icon fonts. For example:
+
+```
+SLINT_FONT_PLAN="Inter=19/21/93:0123456789.;My Icons=@own/27"
+```
+
+Families that aren't listed are embedded in full.
+
 To reduce the binary size on systems with limited flash memory, glyphs can be embedded as
 [Signed Distance Fields (SDF)](https://en.wikipedia.org/wiki/Signed_distance_function) instead
 of pre-rendered bitmaps, trading some rendering quality for a smaller footprint. Enable it with

@@ -481,6 +481,7 @@ pub fn compile_with_config(
 
     println!("cargo:rerun-if-env-changed=SLINT_STYLE");
     println!("cargo:rerun-if-env-changed=SLINT_FONT_SIZES");
+    println!("cargo:rerun-if-env-changed=SLINT_FONT_PLAN");
     println!("cargo:rerun-if-env-changed=SLINT_SCALE_FACTOR");
     println!("cargo:rerun-if-env-changed=SLINT_BGRA_TEXTURES");
     println!("cargo:rerun-if-env-changed=SLINT_ASSET_SECTION");

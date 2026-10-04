@@ -19,6 +19,11 @@ use i_slint_common::sharedfontique::{self, fontique, skrifa};
 #[cfg(not(target_arch = "wasm32"))]
 use skrifa::MetadataProvider;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod font_plan;
+#[cfg(not(target_arch = "wasm32"))]
+use font_plan::{FamilyPlan, FontPlan, PlannedSize};
+
 #[derive(Clone)]
 struct Font {
     font: fontique::QueryFont,
@@ -151,6 +156,14 @@ pub fn embed_glyphs(
             }
         }
     }
+
+    let font_plan = match FontPlan::from_env(scale_factor) {
+        Ok(font_plan) => font_plan,
+        Err(error) => {
+            diag.push_error(error, &generic_diag_location);
+            return;
+        }
+    };
 
     let fallback_fonts = get_fallback_fonts();
 
@@ -295,6 +308,7 @@ pub fn embed_glyphs(
             );
             return;
         };
+        let family_plan = font_plan.family(family_name, &pixel_sizes);
         let axes = font_ref.axes();
         let wght_axis = axes.iter().find(|axis| axis.tag() == skrifa::Tag::new(b"wght"));
 
@@ -313,7 +327,7 @@ pub fn embed_glyphs(
                 let embedded = embed_font(
                     family_name.to_owned(),
                     Font { font: font.clone() },
-                    &pixel_sizes,
+                    &family_plan,
                     characters_seen.iter().cloned(),
                     &fallback_fonts,
                     compiler_config,
@@ -328,7 +342,7 @@ pub fn embed_glyphs(
             let embedded = embed_font(
                 family_name.to_owned(),
                 Font { font: font.clone() },
-                &pixel_sizes,
+                &family_plan,
                 characters_seen.iter().cloned(),
                 &fallback_fonts,
                 compiler_config,
@@ -376,7 +390,7 @@ fn get_fallback_fonts() -> Vec<Font> {
 fn embed_font(
     family_name: String,
     font: Font,
-    pixel_sizes: &[i16],
+    family_plan: &FamilyPlan,
     character_coverage: impl Iterator<Item = char>,
     fallback_fonts: &[Font],
     _compiler_config: &CompilerConfiguration,
@@ -385,6 +399,8 @@ fn embed_font(
     override_weight: Option<u16>,
 ) -> BitmapFont {
     let coords_i16: Vec<i16> = normalized_coords.iter().map(|c| c.to_bits()).collect();
+
+    let fallback_fonts = if family_plan.own_glyphs { &[] } else { fallback_fonts };
 
     // Each character that a font has, with its glyph in the first such font.
     let (character_map, mut glyph_sources): (Vec<char>, Vec<(&Font, u16)>) = character_coverage
@@ -401,12 +417,14 @@ fn embed_font(
 
     #[cfg(feature = "sdf-fonts")]
     let glyphs = if _compiler_config.use_sdf_fonts {
-        embed_sdf_glyphs(pixel_sizes, &glyph_sources, _variations)
+        let pixel_sizes: Vec<i16> = family_plan.sizes.iter().map(|size| size.pixel_size).collect();
+        embed_sdf_glyphs(&pixel_sizes, &glyph_sources, _variations)
     } else {
-        embed_alpha_map_glyphs(pixel_sizes, &glyph_sources, &coords_i16)
+        embed_alpha_map_glyphs(&family_plan.sizes, &character_map, &glyph_sources, &coords_i16)
     };
     #[cfg(not(feature = "sdf-fonts"))]
-    let glyphs = embed_alpha_map_glyphs(pixel_sizes, &glyph_sources, &coords_i16);
+    let glyphs =
+        embed_alpha_map_glyphs(&family_plan.sizes, &character_map, &glyph_sources, &coords_i16);
 
     let font_ref = skrifa::FontRef::from_index(font.font.blob.data(), font.font.index).unwrap();
     let location = skrifa::instance::LocationRef::new(normalized_coords);
@@ -434,7 +452,8 @@ fn embed_font(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn embed_alpha_map_glyphs(
-    pixel_sizes: &[i16],
+    sizes: &[PlannedSize],
+    character_map: &[char],
     glyph_sources: &[(&Font, u16)],
     normalized_coords: &[i16],
 ) -> Vec<BitmapGlyphs> {
@@ -446,17 +465,33 @@ fn embed_alpha_map_glyphs(
             RefCell::new(swash::scale::ScaleContext::new());
     }
 
-    pixel_sizes
+    sizes
         .par_iter()
-        .map(|pixel_size| {
+        .map(|size| {
+            let pixel_size = &size.pixel_size;
             let glyph_data = glyph_sources
                 .par_iter()
-                .map(|&(font_to_use, glyph_id)| {
+                .enumerate()
+                .map(|(glyph_index, &(font_to_use, glyph_id))| {
                     let font_ref = swash_font_ref(font_to_use);
                     let gm = font_ref.glyph_metrics(normalized_coords);
                     let fm = font_ref.metrics(normalized_coords);
                     let scale = *pixel_size as f32 / fm.units_per_em as f32;
                     let advance_width = gm.advance_width(glyph_id) * scale;
+
+                    // The first glyph is `.notdef`, which has no character.
+                    let character = glyph_index.checked_sub(1).map(|index| character_map[index]);
+                    if !size.embeds(character) {
+                        return BitmapGlyph {
+                            x: 0,
+                            y: 0,
+                            width: 0,
+                            height: 0,
+                            x_advance: i16::try_from((advance_width * 64.) as i64)
+                                .expect("large advance width"),
+                            data: vec![],
+                        };
+                    }
 
                     SCALE_CONTEXT.with(|ctx| {
                         let font_ref = swash_font_ref(font_to_use);
