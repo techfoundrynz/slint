@@ -85,6 +85,10 @@ pub enum GlyphAlphaMap {
     Shared { font: SharedPtr<BitmapFont<OwnedStorage>>, glyph_set: u16, glyph: u16 },
     /// A glyph rendered at run time, from a vector font
     Rendered(SharedPtr<[u8]>),
+    /// Several glyphs of a text, merged by the text cache.
+    /// Its allocation can fail, unlike one of a `SharedPtr<[u8]>`.
+    #[from(skip)]
+    Merged(SharedPtr<Vec<u8>>),
 }
 
 impl GlyphAlphaMap {
@@ -96,6 +100,7 @@ impl GlyphAlphaMap {
                 &font.glyphs[*glyph_set as usize].glyph_data[*glyph as usize].data
             }
             Self::Rendered(data) => data,
+            Self::Merged(data) => data,
         }
     }
 }
@@ -168,11 +173,23 @@ pub trait GlyphRenderer {
 pub(super) use i_slint_core::textlayout::DEFAULT_FONT_SIZE;
 
 mod pixelfont;
+pub use pixelfont::StaticFontKey;
 #[cfg(feature = "systemfonts")]
 pub mod vectorfont;
 
 #[cfg(feature = "systemfonts")]
 pub mod systemfonts;
+
+impl Font {
+    /// Identifies a font whose layouts can be kept in the text cache.
+    pub fn static_key(&self) -> Option<StaticFontKey> {
+        match self {
+            Self::Pixel(font) => font.key(),
+            #[allow(unreachable_patterns)]
+            _ => None,
+        }
+    }
+}
 
 #[derive(derive_more::From)]
 pub enum Font {

@@ -87,6 +87,20 @@ impl<S: FontStorage> PixelFont<S> {
     }
 }
 
+/// Identifies a bitmap font in a static, at a pixel size.
+#[derive(Clone, Copy, PartialEq)]
+pub struct StaticFontKey {
+    font: *const BitmapFont,
+    pixel_size: PhysicalLength,
+}
+
+impl PixelFont<StaticStorage> {
+    /// `None` for a font of signed distance fields.
+    pub fn key(&self) -> Option<StaticFontKey> {
+        (!self.font.sdf).then_some(StaticFontKey { font: self.font, pixel_size: self.pixel_size })
+    }
+}
+
 impl<S: FontStorage> GlyphRenderer for PixelFont<S> {
     fn render_glyph(
         &self,

@@ -46,6 +46,8 @@ std = [
 ]
 libm = ["zeno?/libm", "num-traits/libm", "euclid/libm", "i-slint-core/libm", "swash?/libm"]
 
+# Keeps text layouts, blended colors, and corner edges, for devices with enough heap.
+embedded-caches = []
 experimental = []
 # Exposes additional APIS that aren't public but required for integration testing.
 testing = ["i-slint-core/testing"]

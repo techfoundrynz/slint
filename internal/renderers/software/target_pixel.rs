@@ -74,6 +74,13 @@ pub trait TargetPixel: Sized + Copy {
         self.blend(color)
     }
 
+    /// Blends `color`, ignoring its alpha, with the coverage from `mask`, at opacity `alpha`.
+    #[doc(hidden)]
+    #[inline]
+    fn blend_mask(slice: &mut [Self], mask: &[u8], color: Color, alpha: u8, _: InternalToken) {
+        blend_mask_per_pixel(slice, mask, color, alpha);
+    }
+
     /// Blends `src`, pixels of an RGBA texture, at opacity `alpha`.
     #[doc(hidden)]
     #[inline]
@@ -96,6 +103,34 @@ pub trait TargetPixel: Sized + Copy {
         for pix in slice {
             texel().blend_into(pix, alpha);
         }
+    }
+}
+
+#[inline(always)]
+pub(crate) fn blend_mask_per_pixel(
+    slice: &mut [impl TargetPixel],
+    mask: &[u8],
+    color: Color,
+    alpha: u8,
+) {
+    let opaque = TargetPixel::from_rgb(color.red(), color.green(), color.blue());
+    for (pix, coverage) in slice.iter_mut().zip(mask) {
+        blend_coverage(pix, opaque, color, ((*coverage as u16 * alpha as u16) / 255) as u8);
+    }
+}
+
+/// Blends `color`, ignoring its alpha, at opacity `coverage`.
+#[inline(always)]
+pub(crate) fn blend_coverage<T: TargetPixel>(pix: &mut T, opaque: T, color: Color, coverage: u8) {
+    match coverage {
+        0 => {}
+        0xff => *pix = opaque,
+        _ => pix.blend(PremultipliedRgbaColor::premultiply(Color::from_argb_u8(
+            coverage,
+            color.red(),
+            color.green(),
+            color.blue(),
+        ))),
     }
 }
 
@@ -397,6 +432,11 @@ impl Rgb565BigEndianPixel {
 }
 
 impl TargetPixel for Rgb565BigEndianPixel {
+    #[cfg(feature = "embedded-caches")]
+    fn blend_mask(slice: &mut [Self], mask: &[u8], color: Color, alpha: u8, _: InternalToken) {
+        crate::alpha_palette::blend_mask(slice, mask, color, alpha);
+    }
+
     #[inline]
     fn blend(&mut self, color: PremultipliedRgbaColor) {
         // Reuse the canonical native-endian Rgb565Pixel::blend by decoding

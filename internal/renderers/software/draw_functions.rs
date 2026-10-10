@@ -13,7 +13,7 @@ use crate::scene::{
 };
 #[cfg(any(test, feature = "image-pixel-format-rgb565"))]
 use crate::target_pixel::Rgb565Pixel;
-use crate::target_pixel::{PremultipliedRgbaColor, TargetPixel};
+use crate::target_pixel::{PremultipliedRgbaColor, TargetPixel, blend_coverage};
 #[cfg(test)]
 use crate::target_pixel::{Rgb565BigEndianPixel, dither_rgb565};
 use derive_more::{Add, Mul, Sub};
@@ -24,6 +24,9 @@ use i_slint_core::lengths::{PointLengths, SizeLengths};
 use i_slint_core::{Color, InternalToken};
 #[allow(unused_imports)]
 use num_traits::Float;
+
+#[cfg(feature = "embedded-caches")]
+mod corner_cache;
 
 /// The remainder of the division, in `0..modulus` also for a negative `value`.
 #[inline(always)]
@@ -108,8 +111,13 @@ pub(super) fn draw_texture_line(
             delta == Fixed::from_integer(1) && alpha == 0xff && has_contiguous_path(format);
         let rgba = colorize.alpha() == 0
             && matches!(format, TexturePixelFormat::Rgba | TexturePixelFormat::RgbaPremultiplied);
+        let mask = delta == Fixed::from_integer(1) && format == TexturePixelFormat::AlphaMap;
         while begin < len {
-            if rgba && delta == Fixed::from_integer(1) {
+            if mask {
+                let mask = &data[row_offset + pos.truncate() as usize..][..end - begin];
+                let pixels = &mut line_buffer[begin..end];
+                TargetPixel::blend_mask(pixels, mask, colorize, alpha, InternalToken);
+            } else if rgba && delta == Fixed::from_integer(1) {
                 let row = &data.as_chunks::<4>().0[row_offset + pos.truncate() as usize..];
                 let (pixels, row) = (&mut line_buffer[begin..end], &row[..end - begin]);
                 if format == TexturePixelFormat::Rgba {
@@ -401,20 +409,6 @@ pub(super) fn draw_texture_line(
     }
 }
 
-#[inline(always)]
-fn blend_coverage<T: TargetPixel>(pix: &mut T, opaque: T, color: Color, coverage: u8) {
-    match coverage {
-        0 => {}
-        0xff => *pix = opaque,
-        _ => pix.blend(PremultipliedRgbaColor::premultiply(Color::from_argb_u8(
-            coverage,
-            color.red(),
-            color.green(),
-            color.blue(),
-        ))),
-    }
-}
-
 /// This is an integer shifted by 4 bits.
 /// Note: this is not a "fixed point" because multiplication and sqrt operation operate to
 /// the shifted integer
@@ -611,6 +605,14 @@ pub(super) fn draw_rounded_rectangle_line(
 /// The outer and inner edge of a corner of radius `r`, `y` lines from its horizontal edge.
 #[inline(always)]
 fn corner_edges(r: i16, y: i16, border: Shifted) -> (ArcEdge, ArcEdge) {
+    #[cfg(feature = "embedded-caches")]
+    return corner_cache::corner_edges(r, y, border, || compute_corner_edges(r, y, border));
+    #[cfg(not(feature = "embedded-caches"))]
+    compute_corner_edges(r, y, border)
+}
+
+#[inline(always)]
+fn compute_corner_edges(r: i16, y: i16, border: Shifted) -> (ArcEdge, ArcEdge) {
     if r == 0 {
         return (ArcEdge::vertical(Shifted::ZERO), ArcEdge::vertical(border));
     }

@@ -15,10 +15,13 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
+#[cfg(feature = "embedded-caches")]
+mod alpha_palette;
 pub mod api;
 mod arc;
 mod box_shadow;
 mod draw_functions;
+mod embedded_text_cache;
 mod fixed;
 mod fonts;
 mod minimal_software_window;
@@ -644,6 +647,7 @@ impl SoftwareRenderer {
             window_inner,
             sink(factor),
             rotation,
+            &self.embedded_text_cache,
             #[cfg(feature = "systemfonts")]
             &self.text_layout_cache,
             #[cfg(feature = "std")]
@@ -1187,6 +1191,7 @@ impl RendererSealed for SoftwareRenderer {
         self.text_layout_cache.component_destroyed(component);
         #[cfg(feature = "std")]
         self.item_image_cache.component_destroyed(component);
+        self.embedded_text_cache.borrow_mut().clear();
         self.partial_rendering_state.free_graphics_resources(component, items);
     }
 
@@ -1195,6 +1200,7 @@ impl RendererSealed for SoftwareRenderer {
     }
 
     fn register_bitmap_font(&self, font_data: &'static i_slint_core::graphics::BitmapFont) {
+        self.embedded_text_cache.borrow_mut().clear();
         fonts::register_bitmap_font(font_data);
     }
 
@@ -1239,6 +1245,7 @@ impl RendererSealed for SoftwareRenderer {
         self.text_layout_cache.clear_all();
         #[cfg(feature = "std")]
         self.item_image_cache.clear_all();
+        self.embedded_text_cache.borrow_mut().clear();
         self.partial_rendering_state.clear_cache();
     }
 
@@ -1528,6 +1535,7 @@ fn record_scanline_scene(
         window,
         ScanlineRasterCommands { scale_factor: factor, ..Default::default() },
         software_renderer.rotation.get(),
+        &software_renderer.embedded_text_cache,
         #[cfg(feature = "systemfonts")]
         &software_renderer.text_layout_cache,
         #[cfg(feature = "std")]
@@ -2578,6 +2586,7 @@ impl RasterCommandSink for ScanlineRasterCommands {
 
 struct SoftwareItemRenderer<'a, T> {
     raster_commands: T,
+    embedded_text_cache: &'a core::cell::RefCell<embedded_text_cache::TextCache>,
     state_stack: Vec<RenderState>,
     current_state: RenderState,
     rounded_clips: Vec<RoundedClip>,
@@ -2599,11 +2608,13 @@ impl<'a, T: RasterCommandSink> SoftwareItemRenderer<'a, T> {
         window: &'a WindowInner,
         raster_commands: T,
         orientation: RenderingRotation,
+        embedded_text_cache: &'a core::cell::RefCell<embedded_text_cache::TextCache>,
         #[cfg(feature = "systemfonts")] text_layout_cache: &'a sharedparley::TextLayoutCache,
         #[cfg(feature = "std")] item_image_cache: &'a ItemImageCache,
     ) -> Self {
         Self {
             raster_commands,
+            embedded_text_cache,
             state_stack: Vec::new(),
             current_state: RenderState {
                 alpha: 1.,
@@ -3136,16 +3147,11 @@ impl<'a, T: RasterCommandSink> SoftwareItemRenderer<'a, T> {
                         continue;
                     };
 
-                    let gl_x = TextLength::new((-glyph.x).truncate());
-                    let gl_y = TextLength::new(glyph.y.truncate());
-                    let target_rect = TextRect::new(
-                        TextPoint::from_lengths(
-                            line_x + positioned_glyph.x - gl_x,
-                            baseline_y - gl_y - glyph.height.cast(),
-                        ),
-                        glyph.size().cast(),
-                    )
-                    .cast();
+                    let target_rect = embedded_text_cache::glyph_rect(
+                        &glyph,
+                        line_x + positioned_glyph.x,
+                        baseline_y,
+                    );
 
                     let color = match &selection {
                         Some(s) if s.selection.contains(&positioned_glyph.text_byte_offset) => {
@@ -3159,6 +3165,8 @@ impl<'a, T: RasterCommandSink> SoftwareItemRenderer<'a, T> {
                     };
 
                     if glyph.sdf {
+                        let gl_x = TextLength::new((-glyph.x).truncate());
+                        let gl_y = TextLength::new(glyph.y.truncate());
                         let geometry = clipped_target.translate(offset).round();
                         let origin = (geometry.origin - offset.round()).round().cast::<i32>();
                         let off_x = (origin.x - target_rect.origin.x as i32) as i16;
@@ -3231,54 +3239,68 @@ impl<'a, T: RasterCommandSink> SoftwareItemRenderer<'a, T> {
                         }
                         continue;
                     }
-                    let data = match &glyph.alpha_map {
-                        fonts::GlyphAlphaMap::Static(data) => {
-                            target_pixel_buffer::TextureDataContainer::Static(
-                                target_pixel_buffer::TextureData::new(
-                                    data,
-                                    TexturePixelFormat::AlphaMap,
-                                    glyph.pixel_stride as usize,
-                                    euclid::size2(glyph.width.get(), glyph.height.get()).cast(),
-                                ),
-                            )
-                        }
-                        _ => {
-                            let source_rect = euclid::rect(0, 0, glyph.width.0, glyph.height.0);
-                            target_pixel_buffer::TextureDataContainer::Shared {
-                                buffer: SharedBufferData::AlphaMap {
-                                    data: glyph.alpha_map.clone(),
-                                    width: glyph.pixel_stride,
-                                    sdf: false,
-                                },
-                                source_rect,
-                            }
-                        }
-                    };
-                    let clipped_target =
-                        clipped_target.translate(offset).round().transformed(self.rotation);
-                    let target_rect =
-                        target_rect.translate(offset).round().transformed(self.rotation);
-                    let t = target_pixel_buffer::DrawTextureArgs {
-                        data,
-                        colorize: Some(color),
-                        // color already is mixed with global alpha
-                        alpha: color.alpha(),
-                        dst_x: target_rect.origin.x as _,
-                        dst_y: target_rect.origin.y as _,
-                        dst_width: target_rect.size.width as _,
-                        dst_height: target_rect.size.height as _,
-                        rotation: self.rotation.orientation,
-                        tiling: None,
-                    };
-
-                    self.raster_commands.push(
-                        RasterCommand::TargetTexture { texture: t, clip: clipped_target.cast() },
-                        &self.rounded_clips,
-                    );
+                    self.draw_alpha_map_glyph(&glyph, target_rect, physical_clip, offset, color);
                 }
                 core::ops::ControlFlow::Continue(())
             },
             selection.as_ref().map(|s| s.selection.clone()),
+        );
+    }
+
+    /// Draws a glyph that isn't a signed distance field.
+    fn draw_alpha_map_glyph(
+        &mut self,
+        glyph: &fonts::RenderableGlyph,
+        target_rect: euclid::Rect<f32, PhysicalPx>,
+        physical_clip: euclid::Rect<f32, PhysicalPx>,
+        offset: euclid::Vector2D<f32, PhysicalPx>,
+        color: Color,
+    ) {
+        let Some(clipped_target) = physical_clip.intersection(&target_rect) else {
+            return;
+        };
+
+        let data = match &glyph.alpha_map {
+            fonts::GlyphAlphaMap::Static(data) => {
+                target_pixel_buffer::TextureDataContainer::Static(
+                    target_pixel_buffer::TextureData::new(
+                        data,
+                        TexturePixelFormat::AlphaMap,
+                        glyph.pixel_stride as usize,
+                        euclid::size2(glyph.width.get(), glyph.height.get()).cast(),
+                    ),
+                )
+            }
+            _ => {
+                let source_rect = euclid::rect(0, 0, glyph.width.0, glyph.height.0);
+                target_pixel_buffer::TextureDataContainer::Shared {
+                    buffer: SharedBufferData::AlphaMap {
+                        data: glyph.alpha_map.clone(),
+                        width: glyph.pixel_stride,
+                        sdf: false,
+                    },
+                    source_rect,
+                }
+            }
+        };
+        let clipped_target = clipped_target.translate(offset).round().transformed(self.rotation);
+        let target_rect = target_rect.translate(offset).round().transformed(self.rotation);
+        let t = target_pixel_buffer::DrawTextureArgs {
+            data,
+            colorize: Some(color),
+            // color already is mixed with global alpha
+            alpha: color.alpha(),
+            dst_x: target_rect.origin.x as _,
+            dst_y: target_rect.origin.y as _,
+            dst_width: target_rect.size.width as _,
+            dst_height: target_rect.size.height as _,
+            rotation: self.rotation.orientation,
+            tiling: None,
+        };
+
+        self.raster_commands.push(
+            RasterCommand::TargetTexture { texture: t, clip: clipped_target.cast() },
+            &self.rounded_clips,
         );
     }
 
@@ -3567,6 +3589,7 @@ impl<T: RasterCommandSink> i_slint_core::item_rendering::ItemRenderer
             selection_color: self.alpha_color(selection.foreground),
             selection: selection.range,
         });
+        let font_key = font.static_key();
 
         with_font!(&font, |font| {
             let layout = fonts::text_layout_for_font(
@@ -3587,6 +3610,29 @@ impl<T: RasterCommandSink> i_slint_core::item_rendering::ItemRenderer
                 single_line: false,
                 max_lines,
             };
+
+            if let (Some(font_key), PlainOrStyledText::Plain(text), None) =
+                (font_key, &content, &selection)
+            {
+                let prepared = self.embedded_text_cache.borrow_mut().get_or_insert(
+                    text,
+                    font_key,
+                    &paragraph,
+                    self.window.context(),
+                );
+                if let Some(prepared) = prepared {
+                    for glyph in &prepared.glyphs {
+                        self.draw_alpha_map_glyph(
+                            &glyph.glyph,
+                            glyph.rect,
+                            physical_clip,
+                            offset,
+                            color,
+                        );
+                    }
+                    return;
+                }
+            }
 
             self.draw_text_paragraph(&paragraph, physical_clip, offset, color, selection);
         });

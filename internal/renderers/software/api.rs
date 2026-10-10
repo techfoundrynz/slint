@@ -202,6 +202,7 @@ pub struct SoftwareRenderer {
     pub(crate) partial_rendering_state: PartialRenderingState,
     pub(crate) maybe_window_adapter: RefCell<Option<Weak<dyn i_slint_core::window::WindowAdapter>>>,
     pub(crate) rotation: Cell<RenderingRotation>,
+    pub(crate) embedded_text_cache: RefCell<crate::embedded_text_cache::TextCache>,
     pub(crate) rendering_metrics_collector: Option<Rc<RenderingMetricsCollector>>,
     #[cfg(feature = "systemfonts")]
     pub(crate) text_layout_cache: sharedparley::TextLayoutCache,
@@ -219,6 +220,7 @@ impl Default for SoftwareRenderer {
             dirty_region_alignment: Default::default(),
             maybe_window_adapter: Default::default(),
             rotation: Default::default(),
+            embedded_text_cache: Default::default(),
             rendering_metrics_collector: RenderingMetricsCollector::new("software"),
             repaint_buffer_type: Default::default(),
             #[cfg(feature = "systemfonts")]
@@ -236,6 +238,28 @@ impl SoftwareRenderer {
     /// Returns a reference to the text layout cache for testing purposes.
     pub fn text_layout_cache(&self) -> &sharedparley::TextLayoutCache {
         &self.text_layout_cache
+    }
+
+    /// Enables or disables the text cache of the `embedded-caches` feature, and clears it.
+    pub fn set_embedded_text_cache_enabled(&self, enabled: bool) {
+        let mut cache = self.embedded_text_cache.borrow_mut();
+        cache.clear();
+        cache.disabled = !enabled;
+    }
+
+    /// Returns how many texts were drawn from the text cache.
+    pub fn embedded_text_cache_hits(&self) -> usize {
+        self.embedded_text_cache.borrow().hits
+    }
+
+    /// Returns the number of cached texts with merged glyphs, and the bytes these take.
+    pub fn embedded_text_mask_stats(&self) -> (usize, usize) {
+        self.embedded_text_cache.borrow().mask_stats()
+    }
+
+    /// Returns the number of cached texts, and the bytes they take.
+    pub fn embedded_text_cache_stats(&self) -> (usize, usize) {
+        self.embedded_text_cache.borrow().stats()
     }
 }
 
