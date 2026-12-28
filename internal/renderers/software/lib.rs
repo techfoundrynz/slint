@@ -2691,7 +2691,11 @@ impl<'a, T: RasterCommandSink> SoftwareItemRenderer<'a, T> {
             origin.x + path.arc_center_x().get() * scale,
             origin.y + path.arc_center_y().get() * scale,
         );
-        let center = center_unrotated.transformed(self.rotation);
+        // Transforming a point is for the index of a pixel, which is one less when mirrored.
+        // The center is a position between pixels, like the corner of an empty rectangle.
+        let center = euclid::Rect::new(center_unrotated, euclid::Size2D::zero())
+            .transformed(self.rotation)
+            .origin;
         let center_x = center.x;
         let center_y = center.y;
         let bounds = PhysicalRect::new(
