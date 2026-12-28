@@ -231,7 +231,7 @@ where
             let mut bounds = if let Some(scratch) = scratch.as_mut() {
                 scratch.bounds(&self.data, self.style, self.transform)
             } else {
-                super::bounds(&self.data, self.style, self.transform)
+                bounds_without_scratch(&self.data, self.style, self.transform)
             };
             bounds.min = (bounds.min + self.offset).floor();
             bounds.max = (bounds.max + self.offset).ceil();
@@ -288,7 +288,7 @@ pub fn render<'a, 'c, D>(
     let style = mask.style;
     let transform = mask.transform;
     let mut scratch = mask.scratch.borrow_mut();
-    use super::raster::{AdaptiveStorage, Rasterizer};
+    use super::raster::Rasterizer;
     if let Some(scratch) = scratch.as_mut() {
         let mut ras = Rasterizer::new(&mut scratch.render);
         let inner = &mut scratch.inner;
@@ -371,85 +371,118 @@ pub fn render<'a, 'c, D>(
             );
         }
     } else {
-        let mut storage = AdaptiveStorage::new();
-        let mut ras = Rasterizer::new(&mut storage);
-        if is_subpx {
-            ras.rasterize_write(
-                shift + subpx[0],
-                w,
-                h,
-                &mut |r| {
-                    apply(data, style, transform, r);
-                },
-                fill,
-                pitch,
-                y_up,
-                &mut |row_offset, x, count, coverage| {
-                    let buf = &mut buf[row_offset..];
-                    let mut i = 0;
-                    let mut j = x * 4;
-                    while i < count {
-                        buf[j] = coverage;
-                        i += 1;
-                        j += 4;
-                    }
-                },
-            );
-            ras.rasterize_write(
-                shift + subpx[1],
-                w,
-                h,
-                &mut |r| {
-                    apply(data, style, transform, r);
-                },
-                fill,
-                pitch,
-                y_up,
-                &mut |row_offset, x, count, coverage| {
-                    let buf = &mut buf[row_offset..];
-                    let mut i = 0;
-                    let mut j = x * 4 + 1;
-                    while i < count {
-                        buf[j] = coverage;
-                        i += 1;
-                        j += 4;
-                    }
-                },
-            );
-            ras.rasterize_write(
-                shift + subpx[2],
-                w,
-                h,
-                &mut |r| {
-                    apply(data, style, transform, r);
-                },
-                fill,
-                pitch,
-                y_up,
-                &mut |row_offset, x, count, coverage| {
-                    let buf = &mut buf[row_offset..];
-                    let mut i = 0;
-                    let mut j = x * 4 + 2;
-                    while i < count {
-                        buf[j] = coverage;
-                        i += 1;
-                        j += 4;
-                    }
-                },
-            );
-        } else {
-            ras.rasterize(
-                shift,
-                w,
-                h,
-                &mut |r| {
-                    apply(data, style, transform, r);
-                },
-                fill,
-                buf,
-                pitch,
-                y_up,
-            );
-        }
+        render_without_scratch(
+            data, style, transform, shift, w, h, fill, is_subpx, subpx, buf, pitch, y_up,
+        );
+    }
+}
+
+// Kept out of line: inlining reserves this stack in callers that use a `Scratch`.
+#[inline(never)]
+fn bounds_without_scratch<D: PathData>(
+    data: &D,
+    style: Style,
+    transform: Option<Transform>,
+) -> super::Bounds {
+    super::bounds(data, style, transform)
+}
+
+// Kept out of line: `AdaptiveStorage` is about 18 KB.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn render_without_scratch<D: PathData>(
+    data: &D,
+    style: Style,
+    transform: Option<Transform>,
+    shift: Vector,
+    w: u32,
+    h: u32,
+    fill: Fill,
+    is_subpx: bool,
+    subpx: [Vector; 3],
+    buf: &mut [u8],
+    pitch: usize,
+    y_up: bool,
+) {
+    use super::raster::{AdaptiveStorage, Rasterizer};
+    let mut storage = AdaptiveStorage::new();
+    let mut ras = Rasterizer::new(&mut storage);
+    if is_subpx {
+        ras.rasterize_write(
+            shift + subpx[0],
+            w,
+            h,
+            &mut |r| {
+                apply(data, style, transform, r);
+            },
+            fill,
+            pitch,
+            y_up,
+            &mut |row_offset, x, count, coverage| {
+                let buf = &mut buf[row_offset..];
+                let mut i = 0;
+                let mut j = x * 4;
+                while i < count {
+                    buf[j] = coverage;
+                    i += 1;
+                    j += 4;
+                }
+            },
+        );
+        ras.rasterize_write(
+            shift + subpx[1],
+            w,
+            h,
+            &mut |r| {
+                apply(data, style, transform, r);
+            },
+            fill,
+            pitch,
+            y_up,
+            &mut |row_offset, x, count, coverage| {
+                let buf = &mut buf[row_offset..];
+                let mut i = 0;
+                let mut j = x * 4 + 1;
+                while i < count {
+                    buf[j] = coverage;
+                    i += 1;
+                    j += 4;
+                }
+            },
+        );
+        ras.rasterize_write(
+            shift + subpx[2],
+            w,
+            h,
+            &mut |r| {
+                apply(data, style, transform, r);
+            },
+            fill,
+            pitch,
+            y_up,
+            &mut |row_offset, x, count, coverage| {
+                let buf = &mut buf[row_offset..];
+                let mut i = 0;
+                let mut j = x * 4 + 2;
+                while i < count {
+                    buf[j] = coverage;
+                    i += 1;
+                    j += 4;
+                }
+            },
+        );
+    } else {
+        ras.rasterize(
+            shift,
+            w,
+            h,
+            &mut |r| {
+                apply(data, style, transform, r);
+            },
+            fill,
+            buf,
+            pitch,
+            y_up,
+        );
     }
 }
