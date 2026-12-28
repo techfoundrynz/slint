@@ -2141,10 +2141,13 @@ impl WindowInner {
                     &self.window_adapter(),
                     item,
                 );
-                // Reveal offscreen item when it gains focus
+                // Reveal offscreen item when it gains focus.
+                // Jump instead of animating:
+                // every animation frame repaints the whole list,
+                // which a software-rendered MCU display shows as lag behind the key.
                 if result == crate::input::FocusEventResult::FocusAccepted {
                     self.track_focus_item(item);
-                    item.try_scroll_into_visible(crate::items::ScrollBehavior::Smooth);
+                    item.try_scroll_into_visible(crate::items::ScrollBehavior::Instant);
                 }
 
                 result
@@ -3318,7 +3321,7 @@ impl WindowInner {
         window_item.virtual_keyboard_position.set(origin);
         window_item.virtual_keyboard_size.set(size);
         if let Some(focus_item) = self.focus_item.borrow().upgrade() {
-            focus_item.try_scroll_into_visible(crate::items::ScrollBehavior::Smooth);
+            focus_item.try_scroll_into_visible(crate::items::ScrollBehavior::Instant);
         }
     }
 
