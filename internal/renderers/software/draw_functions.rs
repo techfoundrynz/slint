@@ -68,6 +68,21 @@ pub(super) fn draw_texture_line(
         // The position where to start in the image array for a this row
         let row_offset =
             row.truncate().rem_euclid(source_size.height) as usize * pixel_stride as usize;
+
+        // Glyphs are neither scaled nor tiled.
+        // The divisions for the tiles take longer than blending the few pixels of a glyph's line.
+        if format == TexturePixelFormat::AlphaMap
+            && delta == Fixed::from_integer(1)
+            && !rotation.mirror_height()
+        {
+            let begin = off_x.truncate() + extra_clip_begin as i32;
+            if begin >= 0 && begin + len as i32 <= source_size.width {
+                let mask = &data[row_offset + begin as usize..][..len];
+                TargetPixel::blend_mask(line_buffer, mask, colorize, alpha, InternalToken);
+                return;
+            }
+        }
+
         let mut tile_start = 0;
 
         // the size of the tile in physical pixels in the target
