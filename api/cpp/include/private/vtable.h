@@ -257,6 +257,11 @@ public:
             return {};
         }
     }
+
+    const VWeakMapped<VTable, const Dyn> &into_dyn() const
+    {
+        return *reinterpret_cast<const VWeakMapped<VTable, const Dyn> *>(this);
+    }
 };
 
 template<typename VTable>

@@ -103,6 +103,8 @@ struct Property
                 nullptr, nullptr);
     }
 
+    const cbindgen_private::PropertyHandleOpaque *handle() const { return &inner; }
+
     inline void set_animated_value(const T &value,
                                    const cbindgen_private::PropertyAnimation &animation_data) const;
 
