@@ -431,6 +431,8 @@ impl Rgb565BigEndianPixel {
     }
 }
 
+// Gradients aren't dithered:
+// on microcontrollers without SIMD, the noise takes more time than the blending.
 impl TargetPixel for Rgb565BigEndianPixel {
     #[cfg(feature = "embedded-caches")]
     fn blend_mask(slice: &mut [Self], mask: &[u8], color: Color, alpha: u8, _: InternalToken) {
@@ -460,11 +462,6 @@ impl TargetPixel for Rgb565BigEndianPixel {
                 Self::blend(x, color);
             }
         }
-    }
-
-    #[inline]
-    fn blend_dithered(&mut self, color: PremultipliedRgbaColor, noise: u8, _: InternalToken) {
-        self.blend(dither_rgb565(color, noise))
     }
 
     #[inline]

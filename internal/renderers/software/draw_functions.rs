@@ -2016,7 +2016,7 @@ fn rgb565_gradient_is_dithered() {
 
     let mut big_endian = [Rgb565BigEndianPixel(0); 256];
     draw_linear_gradient(&rect, line, &g, &mut big_endian, 0);
-    assert!(big_endian.iter().zip(&rgb565).all(|(be, p)| u16::from_be(be.0) == p.0));
+    assert!(big_endian.iter().all(|p| *p == big_endian[0]));
 
     let mut rgb8 = [Rgb8Pixel::new(0, 0, 0); 256];
     draw_linear_gradient(&rect, line, &g, &mut rgb8, 0);
