@@ -452,3 +452,9 @@ path = [
 ]
 SPDX-FileCopyrightText = "Copyright © SixtyFPS GmbH <info@slint.dev>"
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["helper_crates/zeno/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Copyright © Chad Brokaw <cbrokaw@gmail.com>"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
