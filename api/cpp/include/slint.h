@@ -529,14 +529,59 @@ auto call_if_alive(const vtable::VWeakMapped<ItemTreeVTable, const X> &self, con
     return if_gone();
 }
 
+// A user interface has thousands of bindings.
+// The code that's the same for all of them isn't inlined into each, to keep programs small.
+#if defined(__GNUC__) || defined(__clang__)
+#    define SLINT_PRIVATE_NOINLINE __attribute__((noinline))
+#else
+#    define SLINT_PRIVATE_NOINLINE
+#endif
+
+/// The user data of the bindings that `set_property_binding` sets.
+using WeakSubComponent = vtable::VWeakMapped<ItemTreeVTable, const vtable::Dyn>;
+
+/// Calls `evaluate` with the sub component in `user_data` while it's alive,
+/// or `reset` once it's gone, to write `value`.
+SLINT_PRIVATE_NOINLINE inline void evaluate_if_alive(void *user_data, void *value,
+                                                     void (*evaluate)(const void *, void *),
+                                                     void (*reset)(void *))
+{
+    if (auto rc = reinterpret_cast<const WeakSubComponent *>(user_data)->lock()) {
+        evaluate(&**rc, value);
+    } else {
+        reset(value);
+    }
+}
+
+/// Sets a binding whose user data is a copy of `self`.
+SLINT_PRIVATE_NOINLINE inline void
+set_erased_binding(const cbindgen_private::PropertyHandleOpaque *handle,
+                   const WeakSubComponent &self, void (*binding)(void *, void *))
+{
+    cbindgen_private::slint_property_set_binding(
+            handle, binding, new WeakSubComponent(self),
+            [](void *user_data) { delete reinterpret_cast<WeakSubComponent *>(user_data); },
+            nullptr, nullptr);
+}
+
+#undef SLINT_PRIVATE_NOINLINE
+
 /// Sets the binding of `property` to evaluate `binding(self)` on the sub component `self`,
 /// or to produce the default value once the component is gone.
 template<typename T, typename X, typename F>
 void set_property_binding(const Property<T> &property,
-                          const vtable::VWeakMapped<ItemTreeVTable, const X> &self, F binding)
+                          const vtable::VWeakMapped<ItemTreeVTable, const X> &self, F)
 {
-    property.set_binding(
-            [self, binding]() { return call_if_alive(self, binding, [] { return T(); }); });
+    static_assert(std::is_empty_v<F>, "the binding only accesses the `self` it's passed");
+    set_erased_binding(property.handle(), self.into_dyn(), [](void *user_data, void *value) {
+        evaluate_if_alive(
+                user_data, value,
+                [](const void *self, void *value) {
+                    T result = F {}(reinterpret_cast<const X *>(self));
+                    *reinterpret_cast<T *>(value) = std::move(result);
+                },
+                [](void *value) { *reinterpret_cast<T *>(value) = T(); });
+    });
 }
 
 /// Like `set_property_binding`, for an animated binding.
