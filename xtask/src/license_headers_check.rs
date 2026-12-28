@@ -502,6 +502,7 @@ static LICENSE_LOCATION_FOR_FILE: LazyLock<Vec<(regex::Regex, LicenseLocation)>>
                 "^editors/tree-sitter-slint/test-to-corpus\\.py$",
                 LicenseLocation::Tag(LicenseTagStyle::shell_comment_style()),
             ),
+            ("^helper_crates/zeno/", LicenseLocation::NoLicense), // MIT OR Apache-2.0, see REUSE.toml
             ("(^|/)Cargo\\.lock$", LicenseLocation::NoLicense),
             ("(^|/)flake\\.nix$", LicenseLocation::NoLicense),
             ("(^|/)flake\\.lock$", LicenseLocation::NoLicense),

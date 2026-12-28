@@ -54,7 +54,7 @@ members = [
 ]
 
 # These subtrees are their own workspaces; keep them out of this one.
-exclude = ['editors/zed', 'examples', 'demos', 'tests', 'ui-libraries']
+exclude = ['editors/zed', 'examples', 'demos', 'helper_crates/zeno', 'tests', 'ui-libraries']
 
 default-members = [
   'api/rs/build',
@@ -168,3 +168,7 @@ tokio-tungstenite-wasm = { version = "0.10.0" }
 
 # Not updated because of https://github.com/gluon-lang/lsp-types/issues/284
 lsp-types = "0.95.0"
+
+# zeno 0.3.3 with its stack-allocated buffers moved out of the `Scratch` code path.
+[patch.crates-io]
+zeno = { path = "helper_crates/zeno" }
