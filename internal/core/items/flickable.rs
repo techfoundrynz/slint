@@ -203,6 +203,10 @@ impl Item for Flickable {
             }
         }
         if !self.accepts_pan_event(event) {
+            if matches!(event, MouseEvent::Released { .. } | MouseEvent::Exit) {
+                // `interactive` may have changed since the press.
+                self.data.inner.borrow_mut().pressed_mouse_state = None;
+            }
             return InputEventFilterResult::ForwardAndIgnore;
         }
         self.data.handle_mouse_filter(self, event, window_adapter, self_rc)
