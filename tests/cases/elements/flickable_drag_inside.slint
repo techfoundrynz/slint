@@ -1,0 +1,54 @@
+// Copyright © SixtyFPS GmbH <info@slint.dev>
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-4.0
+
+// A TouchArea inside a vertical Flickable, such as a slider, keeps a drag that is mostly horizontal.
+
+export component TestCase inherits Window {
+    width: 100px;
+    height: 100px;
+
+    f := Flickable {
+        content-height: 200px;
+        TouchArea {
+            moved => { root.dragged = self.mouse-x - self.pressed-x; }
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.cancel { root.cancelled += 1; }
+            }
+        }
+    }
+
+    out property <length> content-y: f.content-y;
+    out property <length> dragged;
+    out property <int> cancelled;
+}
+
+/*
+
+```rust
+use slint::{platform::WindowEvent, platform::PointerEventButton, LogicalPosition};
+let instance = TestCase::new().unwrap();
+let move_to = |x, y| instance.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(x, y) });
+let press = || instance.window().dispatch_event(WindowEvent::PointerPressed { position: LogicalPosition::new(20.0, 50.0), button: PointerEventButton::Left });
+let release = |x, y| instance.window().dispatch_event(WindowEvent::PointerReleased { position: LogicalPosition::new(x, y), button: PointerEventButton::Left });
+
+press();
+slint_testing::mock_elapsed_time(150);
+move_to(40., 45.);
+move_to(60., 30.);
+assert_eq!(instance.get_dragged(), 40.);
+assert_eq!(instance.get_content_y(), 0.);
+assert_eq!(instance.get_cancelled(), 0);
+release(60., 30.);
+slint_testing::mock_elapsed_time(1000);
+
+// Mostly vertical: the Flickable takes over
+press();
+slint_testing::mock_elapsed_time(150);
+move_to(30., 30.);
+move_to(30., 20.);
+assert!(instance.get_content_y() < 0.);
+assert_eq!(instance.get_cancelled(), 1);
+release(30., 20.);
+```
+
+*/

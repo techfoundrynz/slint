@@ -1319,7 +1319,11 @@ impl FlickableData {
                             let mouse_delta = *position - pressed_mouse_position;
 
                             crate::animations::current_tick() - pressed_time <= DURATION_THRESHOLD
-                                && self.should_capture_mouse_direction(mouse_delta, flick, flick_rc)
+                                && self.should_capture_mouse_direction(
+                                    dominant_axis(mouse_delta),
+                                    flick,
+                                    flick_rc,
+                                )
                         },
                     );
                 if do_intercept {
@@ -1554,6 +1558,15 @@ impl FlickableData {
 
 fn abs(l: LogicalLength) -> LogicalLength {
     LogicalLength::new(l.get().abs())
+}
+
+/// Only the larger part of a movement, so that an item inside keeps a drag that mostly goes along the other axis.
+fn dominant_axis(delta: LogicalVector) -> LogicalVector {
+    if delta.x.abs() > delta.y.abs() {
+        LogicalVector::new(delta.x, 0 as _)
+    } else {
+        LogicalVector::new(0 as _, delta.y)
+    }
 }
 
 /// The effective bounce setting for one axis: the shared `bounce` property,
